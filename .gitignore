@@ -117,3 +117,10 @@ dist
 
 # macOS
 .DS_Store
+# WXT
+.wxt
+.output
+
+# Xcode (generated Safari extension project)
+safari/**/xcuserdata/
+safari/**/*.xcuserstate

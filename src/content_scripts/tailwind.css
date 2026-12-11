@@ -1,0 +1,29 @@
+/*
+ * Tailwind 入口：
+ * - 不引入 Preflight，避免重置 Fluent 组件内部样式；
+ * - 颜色语义直接映射 Fluent UI 主题变量；
+ * - 编译后的 CSS 由 ShadowView 注入 shadow root，不污染宿主页面。
+ */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@source '../**/*.{ts,tsx}';
+
+/*
+ * 卡片运行在宿主页面里，Tailwind 默认的 rem 会跟随页面根字号缩放
+ * （如 blog.google 的 html 是 18px，text-sm 会从 14px 变成 15.75px）。
+ * 这里把用到的尺度固定成 px，保证卡片在任何页面上的尺寸一致。
+ */
+@theme {
+	--spacing: 4px;
+	--text-sm: 14px;
+}
+
+/* 中性色统一为 4 个语义变量：正文 / 次要文字 / 弱化文字 / 分隔线 */
+@theme inline {
+	--color-ink: var(--colorNeutralForeground1);
+	--color-muted: var(--colorNeutralForeground3);
+	--color-faint: var(--colorNeutralForegroundDisabled);
+	--color-line: var(--colorNeutralStroke2);
+}

@@ -1,10 +1,9 @@
-import { browser } from 'webextension-polyfill-ts';
-import { Meets } from '../background_scripts/index'
+import { sendMessage } from './api'
+import type { Meets } from '../shared/api'
 
 export interface WordRange {
 	name: string
-	times: number,
-	range: Range,
+	range: Range
 }
 
 interface WordIndex {
@@ -13,45 +12,92 @@ interface WordIndex {
 	end: number
 }
 
-const skipTags = new Map<string, boolean>([
-	["HEAD", true],
-	["SCRIPT", true],
-	["STYLE", true],
-	["PRE", true],
-	["CODE", true],
-	["SAMP", true],
-	["TEXTAREA", true],
-	["IMG", true],
-	["SVG", true],
-	["CANVAS", true],
-	["VIDEO", true],
-	["AUDIO", true],
-	["FORM", true],
-	["INPUT", true],
-	["SELECT", true],
-	["BUTTON", true],
-	["A", true],
-	["MARK", true],
-	["INS", true],
-	["DEL", true],
-	["SUP", true],
-	["SUB", true],
-	["SMALL", true],
-	["BIG", true],
-	["CITE", true],
-	["FIELDSET", true],
-	["LEGEND", true],
-	["CAPTION", true],
-	["LABEL", true],
-	["OBJECT", true],
-	["VAR", true],
-	["KBD", true],
-	["SUMMARY", true],
+/**
+ * 不参与划词标记的标签：
+ * - 非正文 / 嵌入内容：HEAD、SCRIPT、STYLE、IMG、SVG、CANVAS、VIDEO、AUDIO、OBJECT
+ * - 代码与预格式化：PRE、CODE、SAMP、KBD、VAR
+ * - 表单控件：FORM、FIELDSET、LEGEND、LABEL、INPUT、SELECT、TEXTAREA、BUTTON
+ * - 链接与已有标记：A、MARK、INS、DEL
+ * - 上下标与特殊排版：SUP、SUB、SMALL、BIG、CITE、CAPTION、SUMMARY
+ */
+const skipTags = new Set([
+	'A',
+	'AUDIO',
+	'BIG',
+	'BUTTON',
+	'CANVAS',
+	'CAPTION',
+	'CITE',
+	'CODE',
+	'DEL',
+	'FIELDSET',
+	'FORM',
+	'HEAD',
+	'IMG',
+	'INPUT',
+	'INS',
+	'KBD',
+	'LABEL',
+	'LEGEND',
+	'MARK',
+	'OBJECT',
+	'PRE',
+	'SAMP',
+	'SCRIPT',
+	'SELECT',
+	'SMALL',
+	'STYLE',
+	'SUB',
+	'SUMMARY',
+	'SUP',
+	'SVG',
+	'TEXTAREA',
+	'VAR',
+	'VIDEO',
 ])
 
+/**
+ * 元素是否参与渲染。隐藏内容不标记：WebKit 会把隐藏内容里的 highlight
+ * range 错误地绘制到可见文本上，表现为整行/相邻文字被染红（Safari 独有）。
+ *
+ * 注意 display: contents 的元素没有自己的盒模型，checkVisibility 会返回
+ * false，但其子内容照常渲染（如用 <div style="display: contents"> 包裹正文
+ * 的站点），不能据此跳过。
+ */
+function isRenderedElement(n: Element): boolean {
+	if (typeof n.checkVisibility !== 'function') return true
+	if (n.checkVisibility({ checkVisibilityCSS: true })) return true
+	const style = getComputedStyle(n)
+	return (
+		style.display === 'contents' &&
+		style.visibility !== 'hidden' &&
+		style.getPropertyValue('content-visibility') !== 'hidden'
+	)
+}
+
 export function getWordRanges(n: Node, s: Array<WordRange>): Array<WordRange> {
-	if (n.nodeType == Node.ELEMENT_NODE && skipTags.get(n.nodeName) == true) {
-		return s
+	if (n.nodeType == Node.ELEMENT_NODE) {
+		if (skipTags.has(n.nodeName)) {
+			return s
+		}
+		// 跳过插件自己的 UI（划词卡片、Tooltip 等）
+		if ((n as Element).hasAttribute('data-metword-ui')) {
+			return s
+		}
+		// 跳过页面显式声明不标记的内容（用普通元素 + data 属性，语义上比 <label> 更合适）
+		if ((n as Element).hasAttribute('data-metword-skip')) {
+			return s
+		}
+		// 折叠的 <details> 内容不渲染，整体跳过：checkVisibility 覆盖不到直接
+		// 挂在 details 下的文本节点和 display: contents 包裹层，标记它们会
+		// 产生隐藏 range（Safari 会把这些 range 错绘到可见文本上）。
+		// <summary> 本身由 skipTags 跳过。
+		if (n.nodeName === 'DETAILS' && !(n as HTMLDetailsElement).open) {
+			return s
+		}
+		if (!isRenderedElement(n as Element)) {
+			return s
+		}
 	}
 
 	if (n.nodeType == Node.TEXT_NODE) {
@@ -63,7 +109,6 @@ export function getWordRanges(n: Node, s: Array<WordRange>): Array<WordRange> {
 
 			s.push({
 				name: v.word,
-				times: 0,
 				range: range
 			})
 		})
@@ -120,42 +165,67 @@ export function getWordIndexes(s: string): Array<WordIndex> {
 	return indexes
 }
 
-export async function markWords() {
-	const meets: Meets = await browser.runtime.sendMessage({
-		action: "getMeets"
-	})
+/** 页面内已标记单词的 highlight 名称，与 style.css 中的 ::highlight() 对应 */
+const HIGHLIGHT_NAME = "metword-times"
 
-	// reset old marks
-	const marks = document.getElementsByTagName("xmetword")
-	for (const mark of marks) {
-		mark.setAttribute("data-times", "")
+/** 每次 markWords 递增，避免旧请求返回后覆盖新结果 */
+let markRun = 0
+
+/**
+ * 加载 meet times 并标记页面单词。
+ *
+ * 全量 map 缓存在 background；增删场景后由 mutation 增量就地更新，
+ * 无需重新拉取。未登录或网络异常时保持页面原样。
+ */
+export async function markWords() {
+	// 旧浏览器（Firefox < 140 等）没有 Highlight API，保持页面原样
+	if (!("highlights" in CSS)) return
+
+	const run = ++markRun
+	let result = await sendMessage<Meets>({ action: "getMeets" })
+
+	// 全量拉取期间应用了 mutation 增量时会返回 conflict，重试一次
+	if (!result.ok && result.kind === "conflict") {
+		result = await sendMessage<Meets>({ action: "getMeets" })
 	}
 
-	let ranges = new Array<WordRange>()
-	ranges = getWordRanges(document.getRootNode(), ranges)
-	ranges.forEach((r, i) => {
-		if (meets[r.name] > 0) {
-			r.times = meets[r.name]
-			markWord(r)
-		} else {
-			delete ranges[i]
-		}
-	})
+	// 已有更新的 markWords 请求，丢弃本次结果
+	if (run !== markRun) return
+	if (!result.ok) return
+
+	const ranges = getWordRanges(document.getRootNode(), [])
+	applyHighlights(result.data, ranges)
 }
 
-export function markWord(range: WordRange) {
-	const color = "red"
-	// test if range already wrapped in <xmetword>
-	let ele = range.range.commonAncestorContainer.parentNode as HTMLElement
-	if (ele.nodeName != "XMETWORD") {
-		ele = document.createElement("xmetword")
-		try {
-			// this may fail
-			range.range.surroundContents(ele)
-		} catch (e) { }
+function applyHighlights(meets: Meets, ranges: WordRange[]) {
+	const marked = new Array<Range>()
+
+	for (const r of ranges) {
+		const times = meets[r.name]
+		if (times == null || times <= 0) continue
+
+		// 前 times 个字母着色；times 超过单词长度时整词着色
+		const range = r.range.cloneRange()
+		const length = Math.min(Math.floor(times), r.name.length)
+		range.setEnd(r.range.startContainer, r.range.startOffset + length)
+		marked.push(range)
 	}
-	ele.style.setProperty("--met-color", color)
-	ele.setAttribute("data-times", "-".repeat(range.times))
+
+	try {
+		if (marked.length == 0) {
+			CSS.highlights.delete(HIGHLIGHT_NAME)
+			return
+		}
+
+		const highlight = new Highlight()
+		for (const range of marked) {
+			highlight.add(range)
+		}
+		CSS.highlights.set(HIGHLIGHT_NAME, highlight)
+	} catch (err) {
+		// 旧版 Firefox 的 content script 访问 HighlightRegistry 可能抛权限错误
+		console.warn('[metword] Highlight API unavailable', err)
+	}
 }
 
 function isWordCharacter(s: string): boolean {
@@ -173,9 +243,9 @@ const close = /^[\s"'’”]$/
 const chineseClose = /^[。！？]$/
 const space = /^[\s]$/
 
-// This is a 'good enough' algorithm that gets the sentence a 'selection' resides in.
-// It only relies on sentence delimiters, so in some cases periods like in 'Mellon C. Collie' produce wrong sentence.
-// This is a known bug and results are acceptable to me. To keep code simple, I choose not to fix it.
+// A 'good enough' algorithm that finds the sentence a selection resides in.
+// It only relies on sentence delimiters, so periods like in 'Mellon C. Collie'
+// may produce the wrong sentence. This is a known limitation kept for simplicity.
 export function getSceneSentence(range: Range): string {
 	let selectedText = ""
 	if (range.startContainer == range.endContainer) {
@@ -250,7 +320,7 @@ function isBlockElement(n: Node): boolean {
 		["FORM", true],
 		["HEADER", true],
 		["HGROUP", true],
-		// ["HR", true],
+		["HR", true],
 		["LI", true],
 		["MAIN", true],
 		["NAV", true],
@@ -266,14 +336,23 @@ function isBlockElement(n: Node): boolean {
 }
 
 function getEnclosingNode(n: Node): Node {
-	for (n = n.parentNode!; !isBlockElement(n); n = n.parentNode!) {
-		for (let c = n.firstChild; c != null; c = c.nextSibling) {
-			if (c.nodeType == Node.TEXT_NODE && c.nodeValue!.match(`[,.!;?，。！；？]`)) {
-				return n
+	let node = n.parentNode
+	let fallback: Node = n
+	while (node != null) {
+		if (isBlockElement(node)) return node
+		if (node.nodeType == Node.ELEMENT_NODE) {
+			for (let c = node.firstChild; c != null; c = c.nextSibling) {
+				if (c.nodeType == Node.TEXT_NODE && c.nodeValue!.match(`[,.!;?，。！；？]`)) {
+					return node
+				}
 			}
+			fallback = node
 		}
+		node = node.parentNode
 	}
-	return n
+	// 没有块级祖先（例如直接挂在 body 下的 skip link）时退回到最上层元素；
+	// 原实现会一路爬到 document 再对 null 取 nodeName，抛异常导致划词无反应。
+	return fallback
 }
 
 // for highlighting and exact matching
@@ -281,7 +360,7 @@ const paddingLeft = "<xmet>"
 const paddingRight = "</xmet>"
 
 function getText(n: Node, text: string, range: Range): string {
-	// asserted: range.startContainer and range.endContainer are text nodes and are same node or siblings. 
+	// assert: range.startContainer and range.endContainer are text nodes and are same node or siblings. 
 	if (n == range.startContainer) {
 		if (range.startContainer == range.endContainer) {
 			const prefix = range.startContainer.nodeValue!.slice(0, range.startOffset)
