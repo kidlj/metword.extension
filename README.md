@@ -36,18 +36,6 @@ Converter 转成 macOS 的 Xcode 工程（`safari/MetWord/MetWord.xcodeproj`）�
 新增了顶层文件（例如新的 entrypoint），需要重跑 converter，或在 Xcode 里手动
 把文件加入 `MetWord Extension` target。
 
-`com.metwords.MetWords` 是已上架 App Store 版本的 app bundle ID，不能改，
-否则 App Store Connect 会把它当成新 app，无法覆盖更新。转换器生成的 app ID
-是 `<identifier 去掉末段>.<app-name>`、扩展 ID 是 `<identifier>.Extension`：
-用上面的命令会得到 app ID `com.metwords.MetWord`、扩展 ID
-`com.metwords.MetWords.Extension`。重新生成工程后，需要把 app target 的
-`PRODUCT_BUNDLE_IDENTIFIER` 改回 `com.metwords.MetWords`（扩展 ID 已正确），
-否则构建时的 `ValidateEmbeddedBinary` 会失败。
-
-工程已按 macOS-only 清理过 app 图标资产（只保留 macOS 尺寸）并移除了
-`AccentColor` 引用；重跑上面的 converter 命令会重新生成工程，这两条
-asset catalog warning 会回来，需要重新清理。
-
 ### Build
 
 	$ npm install
@@ -64,15 +52,6 @@ asset catalog warning 会回来，需要重新清理。
 Firefox/MV2 产物在 `.output/firefox-mv2`，Chrome/Edge 的 MV3 产物分别在
 `.output/chrome-mv3`、`.output/edge-mv3`。也可以运行 `npm run zip`、
 `npm run zip:chrome`、`npm run zip:edge` 生成对应 zip。
-
-版本号来自 `package.json` 的 `version`，WXT 会写进生成的 manifest；
-`X-UA` 直接读取运行时 manifest 的版本，服务端据此决定 `/api/word`、
-`/api/scene` 返回 v1 还是当前 DTO 形状。2.3.0 起，scene / toggle / delete
-的 mutation 响应还会附带受影响词条的 times 增量，插件据此就地更新本地标记
-map，不再每次增删场景都全量重拉。
-
-登录态只使用 httpOnly 会话 cookie：background 的 `fetch` 显式设置
-`credentials: 'include'`，不依赖其他 cookie 补丁。
 
 ### Project structure
 
