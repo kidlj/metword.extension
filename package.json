@@ -1,6 +1,6 @@
 {
 	"name": "metword-extension",
-	"version": "2.3.0",
+	"version": "2.3.1",
 	"description": "Browser extensions for MetWord",
 	"private": true,
 	"scripts": {

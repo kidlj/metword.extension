@@ -8,11 +8,21 @@ const sceneTextClass = '[overflow-wrap:anywhere]'
 const xmetClass = 'font-semibold'
 const metaClass = 'ml-2 whitespace-nowrap'
 const domainClass = 'mr-2 text-muted'
-const domainLinkClass = 'text-inherit no-underline hover:underline'
+// inline-block + will-change: transform 让链接单独成层：卡片内容超出高度后
+// TipBody 变成滚动容器，外层 PopoverSurface 带 filter: drop-shadow，Safari
+// 在这种组合下不会重绘 hover 时的下划线（纯 inline 元素的 transform 不生效）。
+const domainLinkClass =
+	'inline-block will-change-transform text-inherit no-underline hover:underline'
 // 桌面端 hover / 键盘聚焦时显示；无 hover 的设备固定弱化显示。
 // Fluent Button 自带颜色是无层样式，这里用 important 工具类保留弱化色。
+//
+// Safari 重绘 bug：卡片内容超出高度后 TipBody 变成滚动容器，外层
+// PopoverSurface 又带 filter: drop-shadow，Safari 在这种组合下不会重绘
+// hover 时的 opacity / color 变化。will-change: transform 让按钮单独成层；
+// transition-none! 关闭 Fluent Button 的 color 过渡（该过渡在 Safari 下也会
+// 停在初始色），保证 hover 时图标以完整颜色重绘。
 const forgetButtonClass =
-	'opacity-0 hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-30 text-faint! hover:text-[color:var(--colorNeutralForeground3Hover)]!'
+	'will-change-transform transition-none! opacity-0 hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-30 text-faint! hover:text-[color:var(--colorNeutralForeground3Hover)]!'
 
 /**
  * 场景文本：按 DTO 的 text + highlight_range 拼接 <xmet>。
