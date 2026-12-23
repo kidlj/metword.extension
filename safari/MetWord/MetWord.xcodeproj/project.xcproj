@@ -104,7 +104,7 @@
         "CODE_SIGN_IDENTITY[sdk=macosx*]": "Apple Development",
         "CODE_SIGN_STYLE": "Automatic",
         "COMBINE_HIDPI_IMAGES": "YES",
-        "CURRENT_PROJECT_VERSION": "20",
+        "CURRENT_PROJECT_VERSION": "21",
         "DEVELOPMENT_TEAM": "QRN75VMQFS",
         "ENABLE_APP_SANDBOX": "YES",
         "ENABLE_HARDENED_RUNTIME": "YES",
@@ -123,7 +123,7 @@
           "@executable_path/../Frameworks",
         ],
         "MACOSX_DEPLOYMENT_TARGET": "14.6",
-        "MARKETING_VERSION": "2.3.1",
+        "MARKETING_VERSION": "2.3.2",
         "OTHER_LDFLAGS": [
           "-framework",
           "SafariServices",
@@ -153,7 +153,7 @@
       "build-settings": {
         "CODE_SIGN_IDENTITY[sdk=macosx*]": "Apple Development",
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "20",
+        "CURRENT_PROJECT_VERSION": "21",
         "DEVELOPMENT_TEAM": "QRN75VMQFS",
         "ENABLE_APP_SANDBOX": "YES",
         "ENABLE_HARDENED_RUNTIME": "YES",
@@ -168,7 +168,7 @@
           "@executable_path/../../../../Frameworks",
         ],
         "MACOSX_DEPLOYMENT_TARGET": "12.0",
-        "MARKETING_VERSION": "2.3.1",
+        "MARKETING_VERSION": "2.3.2",
         "OTHER_LDFLAGS": [
           "-framework",
           "SafariServices",

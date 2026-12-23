@@ -12,11 +12,18 @@ import ErrorMessage from './ErrorMessage'
 import HeadWord from './HeadWord'
 import { ShadowView, getPageRenderer, getPageTargetDocument } from './ShadowView'
 
+// Safari（WebKit）在“滚动容器 + 祖先 filter: drop-shadow”的组合下不会重绘滚动
+// 内容里的样式变化（hover、focus、图标切换等），而 Fluent PopoverSurface 默认用
+// filter: drop-shadow 画阴影，弹框内容超高出现滚动后就会复现。这里改用等价的
+// box-shadow（同 shadow16 token）并关掉 filter，从整体上避开该 bug。
 const surfaceStyle: CSSProperties = {
 	width: '520px',
 	maxWidth: 'calc(100vw - 16px)',
 	boxSizing: 'border-box',
 	padding: 0,
+	filter: 'none',
+	boxShadow:
+		'0 0 2px var(--colorNeutralShadowAmbient), 0 8px 16px var(--colorNeutralShadowKey)',
 }
 
 function TipBody({
